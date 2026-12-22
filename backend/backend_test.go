@@ -63,10 +63,11 @@ func TestSnapshotRejectsBadHeaders(t *testing.T) {
 
 // fakeFulcrum speaks just enough of the Electrum protocol for the follower.
 type fakeFulcrum struct {
-	ln    net.Listener
-	mu    sync.Mutex
-	times []uint32 // times[h] is the timestamp of block h
-	conn  net.Conn
+	ln      net.Listener
+	mu      sync.Mutex
+	genesis string
+	times   []uint32 // times[h] is the timestamp of block h
+	conn    net.Conn
 }
 
 func newFakeFulcrum(t *testing.T, blocks int) *fakeFulcrum {
@@ -74,7 +75,7 @@ func newFakeFulcrum(t *testing.T, blocks int) *fakeFulcrum {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeFulcrum{ln: ln}
+	f := &fakeFulcrum{ln: ln, genesis: mainnet.genesis}
 	for h := 0; h < blocks; h++ {
 		f.times = append(f.times, uint32(1_000_000+h*600))
 	}
@@ -114,6 +115,8 @@ func (f *fakeFulcrum) serve(conn net.Conn) {
 		f.mu.Lock()
 		result := "null"
 		switch req.Method {
+		case "server.features":
+			result = fmt.Sprintf(`{"genesis_hash":"%s","protocol_max":"1.6"}`, f.genesis)
 		case "blockchain.headers.subscribe":
 			result = f.tipJSON()
 		case "blockchain.block.headers":
@@ -160,7 +163,7 @@ func TestFollowerTracksTipNotificationsAndReconnects(t *testing.T) {
 	st := newStore(time.Now())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go (&follower{addr: fake.ln.Addr().String(), store: st}).run(ctx)
+	go (&follower{net: mainnet, addr: fake.ln.Addr().String(), store: st}).run(ctx)
 
 	height := func() int {
 		if s := st.snap.Load(); s != nil {
@@ -196,16 +199,43 @@ func TestFollowerHandlesShortChain(t *testing.T) {
 	st := newStore(time.Now())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go (&follower{addr: fake.ln.Addr().String(), store: st}).run(ctx)
+	go (&follower{net: mainnet, addr: fake.ln.Addr().String(), store: st}).run(ctx)
 	waitFor(t, "snapshot", func() bool { return st.snap.Load() != nil })
 	if s := st.snap.Load(); s.height != 3 || s.mtp != 1_000_000+2*600 {
 		t.Errorf("got height %d mtp %d", s.height, s.mtp)
 	}
 }
 
+func TestFollowerRefusesServerOnAnotherChain(t *testing.T) {
+	fake := newFakeFulcrum(t, 21) // answers with the mainnet genesis block
+	st := newStore(time.Now())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err := (&follower{net: chipnet, addr: fake.ln.Addr().String(), store: st}).session(ctx)
+	if err == nil || !strings.Contains(err.Error(), "not on chipnet") {
+		t.Errorf("session error = %v, want a wrong-chain error", err)
+	}
+	if st.snap.Load() != nil {
+		t.Error("published a snapshot from a server on another chain")
+	}
+}
+
+func testSnapshot(t *testing.T, height int, firstTime uint32) *snapshot {
+	t.Helper()
+	var headers []byte
+	for h := 0; h < 11; h++ {
+		headers = append(headers, testHeader(h, firstTime+uint32(h))...)
+	}
+	snap, err := newSnapshot(height, headers, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
 func TestTipEndpoint(t *testing.T) {
 	st := newStore(time.Now())
-	handler := &api{store: st, grace: 30 * time.Second}
+	handler := &api{sources: []*source{{net: mainnet, store: st}}, grace: 30 * time.Second}
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -215,20 +245,24 @@ func TestTipEndpoint(t *testing.T) {
 	if rec := get("/v1/tip"); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("before any data: status %d, want 503", rec.Code)
 	}
-
-	var headers []byte
-	for h := 0; h < 11; h++ {
-		headers = append(headers, testHeader(h, uint32(5000+h))...)
+	if rec := get("/v1/tips"); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("tips before any data: status %d, want 503", rec.Code)
 	}
-	snap, _ := newSnapshot(10, headers, time.Now())
+
+	snap := testSnapshot(t, 10, 5000)
 	st.publish(snap)
 
-	rec := get("/v1/tip")
-	if rec.Code != http.StatusOK || rec.Body.String() != string(snap.body) {
-		t.Errorf("with data: status %d body %q", rec.Code, rec.Body.String())
+	for _, path := range []string{"/v1/tip", "/v1/mainnet/tip"} {
+		rec := get(path)
+		if rec.Code != http.StatusOK || rec.Body.String() != string(snap.body) {
+			t.Errorf("%s with data: status %d body %q", path, rec.Code, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+			t.Errorf("%s content type %q", path, ct)
+		}
 	}
-	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-		t.Errorf("content type %q", ct)
+	if rec := get("/v1/chipnet/tip"); rec.Code != http.StatusNotFound {
+		t.Errorf("chipnet when not followed: status %d, want 404", rec.Code)
 	}
 
 	// Link just dropped: still served. Down longer than the grace: refused.
@@ -251,5 +285,77 @@ func TestTipEndpoint(t *testing.T) {
 	handler.ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/v1/tip", nil))
 	if post.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST: status %d, want 405", post.Code)
+	}
+}
+
+func TestTwoNetworks(t *testing.T) {
+	main, chip := newStore(time.Now()), newStore(time.Now())
+	handler := &api{sources: []*source{{net: mainnet, store: main}, {net: chipnet, store: chip}}, grace: 30 * time.Second}
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec
+	}
+	type tip struct {
+		Height int      `json:"height"`
+		Mtp    uint32   `json:"mtp"`
+		Times  []uint32 `json:"times"`
+	}
+	tips := func() map[string]tip {
+		t.Helper()
+		rec := get("/v1/tips")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("tips: status %d", rec.Code)
+		}
+		var out map[string]tip
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("tips is not JSON: %v: %s", err, rec.Body.String())
+		}
+		return out
+	}
+
+	mainSnap := testSnapshot(t, 900_000, 1_700_000_000)
+	main.publish(mainSnap)
+	if rec := get("/v1/chipnet/tip"); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("chipnet before its first tip: status %d, want 503", rec.Code)
+	}
+	if got := tips(); len(got) != 1 || got["mainnet"].Height != 900_000 {
+		t.Errorf("tips with only mainnet up: %+v", got)
+	}
+	if rec := get("/health"); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("health with chipnet down: status %d, want 503", rec.Code)
+	}
+
+	chipSnap := testSnapshot(t, 380_000, 1_795_000_000)
+	chip.publish(chipSnap)
+	if rec := get("/v1/chipnet/tip"); rec.Code != http.StatusOK || rec.Body.String() != string(chipSnap.body) {
+		t.Errorf("chipnet tip: status %d body %q", rec.Code, rec.Body.String())
+	}
+	if rec := get("/v1/tip"); rec.Body.String() != string(mainSnap.body) {
+		t.Errorf("/v1/tip is not mainnet: %q", rec.Body.String())
+	}
+	got := tips()
+	if m, c := got["mainnet"], got["chipnet"]; len(got) != 2 ||
+		m.Height != 900_000 || m.Mtp != 1_700_000_005 || len(m.Times) != 11 ||
+		c.Height != 380_000 || c.Mtp != 1_795_000_005 || len(c.Times) != 11 {
+		t.Errorf("tips with both up: %+v", got)
+	}
+	rec := get("/health")
+	var health struct {
+		OK      bool `json:"ok"`
+		Chipnet struct {
+			OK     bool `json:"ok"`
+			Height int  `json:"height"`
+		} `json:"chipnet"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil || rec.Code != http.StatusOK ||
+		!health.OK || !health.Chipnet.OK || health.Chipnet.Height != 380_000 {
+		t.Errorf("health with both up: %d %s (%v)", rec.Code, rec.Body.String(), err)
+	}
+
+	// Mainnet link down past the grace: chipnet is still served.
+	main.downSince.Store(time.Now().Add(-time.Minute).Unix())
+	if got := tips(); len(got) != 1 || got["chipnet"].Height != 380_000 {
+		t.Errorf("tips with only chipnet up: %+v", got)
 	}
 }

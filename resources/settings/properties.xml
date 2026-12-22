@@ -1,4 +1,6 @@
 <properties>
+    <!-- 0 = mainnet, 1 = chipnet -->
+    <property id="Network" type="number">0</property>
     <!-- 0 = median time past, 1 = block height -->
     <property id="MainValue" type="number">0</property>
     <!-- 0 = clock takes over, 1 = Unix time -->

@@ -1,6 +1,8 @@
 <strings>
     <string id="AppName">BCH Sync</string>
-    <!-- The watch face finds this app's data by this exact label. -->
+    <!-- The watch face finds this app's data by these exact labels. -->
     <string id="TipLabel">BCH chain tip</string>
     <string id="TipShortLabel">BCH</string>
+    <string id="ChipnetTipLabel">BCH chipnet tip</string>
+    <string id="ChipnetTipShortLabel">CHIP</string>
 </strings>

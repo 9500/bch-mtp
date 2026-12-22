@@ -1,6 +1,10 @@
 <strings>
     <string id="AppName">BCH MTP</string>
 
+    <string id="NetworkTitle">Network</string>
+    <string id="NetworkMainnet">Mainnet</string>
+    <string id="NetworkChipnet">Chipnet (test network)</string>
+
     <string id="MainValueTitle">Main value</string>
     <string id="MainValueMtp">Median time past</string>
     <string id="MainValueHeight">Block height</string>

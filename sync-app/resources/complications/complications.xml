@@ -4,4 +4,8 @@
         longLabel="@Strings.TipLabel"
         shortLabel="@Strings.TipShortLabel"
         icon="@Drawables.ComplicationIcon" />
+    <complication id="1" access="private"
+        longLabel="@Strings.ChipnetTipLabel"
+        shortLabel="@Strings.ChipnetTipShortLabel"
+        icon="@Drawables.ComplicationIcon" />
 </complications>

@@ -15,6 +15,7 @@ class BchMtpView extends WatchUi.WatchFace {
     private const C_DIM = 0xAAAAAA;
     private const C_FAINT = 0x555555;
     private const C_BCH = 0x00FFAA;     // nearest bright match to Bitcoin Cash green
+    private const C_CHIPNET = 0x55AAFF; // the accent turns blue on the test network
     private const C_WARN = 0xFFAA00;
     private const C_BAD = 0xFF5500;
 
@@ -26,7 +27,15 @@ class BchMtpView extends WatchUi.WatchFace {
     private const SYNC_STALE = 1;
     private const SYNC_DOWN = 2;
 
+    //! Half the width of the block ruler, and the least distance between two
+    //! of its ticks, in pixels.
+    private const RULER_HALF = 90;
+    private const TICK_GAP = 4;
+
     private var _cx as Number = 130;
+    //! Network tag and accent colour: "BCH" in green, or "CHIPNET" in blue.
+    private var _tag as String = "BCH";
+    private var _accent as Number = C_BCH;
     private var _manualSync as ManualSync = new ManualSync();
 
     function initialize() {
@@ -48,7 +57,10 @@ class BchMtpView extends WatchUi.WatchFace {
         }
 
         var now = Time.now().value();
-        var state = ChainStore.get();
+        var net = Networks.current();
+        var state = ChainStore.get(net);
+        _tag = (net == Networks.CHIPNET) ? "CHIPNET" : "BCH";
+        _accent = (net == Networks.CHIPNET) ? C_CHIPNET : C_BCH;
         var heightIsMain = setting("MainValue") == 1;
 
         if (state == null) {
@@ -80,10 +92,10 @@ class BchMtpView extends WatchUi.WatchFace {
         drawText(dc, _cx, 63, Graphics.FONT_LARGE, clockString(), C_FG, Graphics.TEXT_JUSTIFY_CENTER);
 
         if (heightIsMain) {
-            drawLabel(dc, 98, "BCH", " BLOCK HEIGHT");
+            drawLabel(dc, 98, " BLOCK HEIGHT");
             drawGrouped(dc, 130, Graphics.FONT_NUMBER_MEDIUM, state.height.toString(), 8, heroColor);
         } else {
-            drawLabel(dc, 98, "BCH", " MTP " + utcString(state.mtp));
+            drawLabel(dc, 98, " MTP " + utcString(state.mtp));
             drawGrouped(dc, 130, Graphics.FONT_NUMBER_MILD, state.mtp.toString(), 4, heroColor);
         }
 
@@ -108,14 +120,14 @@ class BchMtpView extends WatchUi.WatchFace {
         dc.drawLine(_cx - 70, 138, _cx + 70, 138);
 
         if (state == null) {
-            drawLabel(dc, 162, "BCH", " WAITING FOR FIRST SYNC");
+            drawLabel(dc, 162, " WAITING FOR FIRST SYNC");
             return;
         }
         if (heightIsMain) {
-            drawLabel(dc, 155, "BCH", " LAST KNOWN BLOCK");
+            drawLabel(dc, 155, " LAST KNOWN BLOCK");
             drawGrouped(dc, 180, Graphics.FONT_MEDIUM, state.height.toString(), 5, C_DIM);
         } else {
-            drawLabel(dc, 155, "BCH", " LAST KNOWN MTP");
+            drawLabel(dc, 155, " LAST KNOWN MTP");
             drawGrouped(dc, 180, Graphics.FONT_MEDIUM, state.mtp.toString(), 5, C_DIM);
         }
 
@@ -130,7 +142,7 @@ class BchMtpView extends WatchUi.WatchFace {
         drawText(dc, _cx, 98, Graphics.FONT_XTINY, "UNIX TIME, NOT CHAIN TIME", C_WARN, Graphics.TEXT_JUSTIFY_CENTER);
         drawGrouped(dc, 130, Graphics.FONT_NUMBER_MILD, now.toString(), 4, C_FG);
 
-        drawLabel(dc, 165, "BCH", " LAST KNOWN MTP");
+        drawLabel(dc, 165, " LAST KNOWN MTP");
         drawGrouped(dc, 187, Graphics.FONT_TINY, state.mtp.toString(), 4, C_DIM);
 
         drawSyncStatus(dc, 217, ageMin, SYNC_DOWN);
@@ -138,46 +150,86 @@ class BchMtpView extends WatchUi.WatchFace {
 
     // ---- Pieces -------------------------------------------------------------
 
-    //! The last 11 blocks on a two-hour ruler that ends at "now" on the right.
-    //! The tall green tick is the median block, whose timestamp is the MTP.
+    //! The last 11 blocks on a time ruler, by timestamp. The median block,
+    //! whose timestamp is the MTP, is the tall coloured tick, always in the
+    //! middle, with the five earlier blocks on its left and the five later
+    //! ones on its right.
+    //!
+    //! The right half runs from the MTP to "now", so the latest block touches
+    //! the end only when it has just arrived. The left half has the same
+    //! scale whenever the earlier blocks fit in it. When they do not, it is
+    //! compressed, in steps of 1.5x, 2x, 3x, 4x and so on, so the earliest
+    //! block lands in the outer part of the half, not always on its end.
+    //!
     //! The dotted stretch is the time since the last sync, which is unknown.
     private function drawBlockStrip(dc as Dc, baseY as Number, now as Number, state as ChainState) as Void {
-        var xMin = _cx - 90;
-        var xNow = _cx + 90;
-        var secondsPerPixel = 40;   // 180 px = 120 minutes
-
-        var xSync = xNow - (now - state.syncedAt) / secondsPerPixel;
-        if (xSync < xMin) {
-            xSync = xMin;
+        var times = state.blockTimes;
+        var n = times.size();
+        if (n == 0) {
+            return;
         }
+        var mid = n / 2;
+        var median = times[mid];
+        var xMin = _cx - RULER_HALF;
+        var xNow = _cx + RULER_HALF;
+
+        // Block timestamps can run ahead of the watch clock.
+        var rightSpan = ((times[n - 1] > now) ? times[n - 1] : now) - median;
+        if (rightSpan < 1) {
+            rightSpan = 1;
+        }
+        // The left half covers rightSpan * step / 2 seconds.
+        var leftSpan = median - times[0];
+        var step = 2;
+        while (leftSpan.toLong() * 2 > rightSpan.toLong() * step) {
+            step = ((step & (step - 1)) == 0) ? step * 3 / 2 : step * 4 / 3;
+        }
+
+        var xSync = _cx + rulerOffset(state.syncedAt - median, rightSpan, 1);
         dc.setColor(C_FAINT, Graphics.COLOR_TRANSPARENT);
         dc.fillRectangle(xMin, baseY, xSync - xMin, 1);
         for (var x = xSync + 2; x < xNow - 2; x += 4) {
             dc.fillRectangle(x, baseY, 2, 1);
         }
 
-        var medianDrawn = false;
-        for (var i = 0; i < state.blockTimes.size(); i++) {
-            var x = xNow - (now - state.blockTimes[i]) / secondsPerPixel;
-            if (x < xMin) {
-                x = xMin;
-            } else if (x > xNow) {
-                x = xNow;   // block timestamps can run ahead of the watch clock
+        // From the median outwards, keeping the ticks apart and on the ruler.
+        dc.setColor(C_DIM, Graphics.COLOR_TRANSPARENT);
+        var x = _cx;
+        for (var i = mid - 1; i >= 0; i--) {
+            var wanted = _cx - rulerOffset((median - times[i]) * 2, rightSpan, step);
+            x = (wanted < x - TICK_GAP) ? wanted : x - TICK_GAP;
+            if (x < xMin + i * TICK_GAP) {
+                x = xMin + i * TICK_GAP;
             }
-            if (!medianDrawn && state.blockTimes[i] == state.mtp) {
-                medianDrawn = true;
-                dc.setColor(C_BCH, Graphics.COLOR_TRANSPARENT);
-                dc.fillRectangle(x - 1, baseY - 13, 3, 14);
-            } else {
-                dc.setColor(C_DIM, Graphics.COLOR_TRANSPARENT);
-                dc.fillRectangle(x - 1, baseY - 7, 2, 8);
-            }
+            dc.fillRectangle(x - 1, baseY - 7, 2, 8);
         }
+        x = _cx;
+        for (var i = mid + 1; i < n; i++) {
+            var wanted = _cx + rulerOffset(times[i] - median, rightSpan, 1);
+            x = (wanted > x + TICK_GAP) ? wanted : x + TICK_GAP;
+            if (x > xNow - (n - 1 - i) * TICK_GAP) {
+                x = xNow - (n - 1 - i) * TICK_GAP;
+            }
+            dc.fillRectangle(x - 1, baseY - 7, 2, 8);
+        }
+
+        dc.setColor(_accent, Graphics.COLOR_TRANSPARENT);
+        dc.fillRectangle(_cx - 1, baseY - 13, 3, 14);
 
         // "Now" marker.
         dc.setColor(C_FG, Graphics.COLOR_TRANSPARENT);
         dc.fillPolygon([[xNow - 4, baseY - 12], [xNow + 4, baseY - 12], [xNow, baseY - 5]]);
         dc.fillRectangle(xNow, baseY - 5, 1, 6);
+    }
+
+    //! Pixels from the middle of the ruler for `seconds`, on a half that
+    //! covers `span * scale` seconds. Never beyond the end of the half.
+    private function rulerOffset(seconds as Number, span as Number, scale as Number) as Number {
+        if (seconds <= 0) {
+            return 0;
+        }
+        var offset = seconds.toLong() * RULER_HALF / (span.toLong() * scale);
+        return (offset > RULER_HALF) ? RULER_HALF : offset.toNumber();
     }
 
     //! Sync indicator: quiet when fine, amber when stale, orange when down.
@@ -202,7 +254,7 @@ class BchMtpView extends WatchUi.WatchFace {
         var ix = x + iconW / 2;
 
         if (level == SYNC_OK) {
-            dc.setColor(C_BCH, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(_accent, Graphics.COLOR_TRANSPARENT);
             dc.fillCircle(ix, cy, 3);
         } else if (level == SYNC_STALE) {
             dc.setColor(color, Graphics.COLOR_TRANSPARENT);
@@ -217,12 +269,14 @@ class BchMtpView extends WatchUi.WatchFace {
         drawText(dc, x + iconW + gap, cy, font, label, color, Graphics.TEXT_JUSTIFY_LEFT);
     }
 
-    //! Small "BCH" tag in green followed by a grey caption, centred as one line.
-    private function drawLabel(dc as Dc, cy as Number, tag as String, caption as String) as Void {
+    //! The network tag in its colour followed by a grey caption, centred as
+    //! one line.
+    private function drawLabel(dc as Dc, cy as Number, caption as String) as Void {
         var font = Graphics.FONT_XTINY;
+        var tag = _tag;
         var tagW = dc.getTextWidthInPixels(tag, font);
         var x = _cx - (tagW + dc.getTextWidthInPixels(caption, font)) / 2;
-        drawText(dc, x, cy, font, tag, C_BCH, Graphics.TEXT_JUSTIFY_LEFT);
+        drawText(dc, x, cy, font, tag, _accent, Graphics.TEXT_JUSTIFY_LEFT);
         drawText(dc, x + tagW, cy, font, caption, C_DIM, Graphics.TEXT_JUSTIFY_LEFT);
     }
 

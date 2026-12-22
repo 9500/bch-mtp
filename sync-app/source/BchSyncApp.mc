@@ -7,11 +7,17 @@ import Toybox.Time;
 import Toybox.Timer;
 import Toybox.WatchUi;
 
-//! One-shot sync: fetch the chain tip, publish it for the watch face, exit.
+//! One-shot sync: fetch the chain tips, publish them for the watch face, exit.
 //! A watch face may only fetch every five minutes; an app may fetch at once.
+//!
+//! The app cannot see which network the watch face is set to, so it fetches
+//! every network the backend follows, in one request, and publishes each as
+//! its own complication. The watch face shows the one it is set to.
 class BchSyncApp extends Application.AppBase {
 
-    const TIP_URL = "https://watch.9500.cash/v1/tip";
+    const TIPS_URL = "https://watch.9500.cash/v1/tips";
+    //! Key in the answer => id of the complication that carries it.
+    const NETWORKS = {"mainnet" => 0, "chipnet" => 1};
     //! Give up if the phone has not answered by then.
     const TIMEOUT_MS = 15000;
     //! How long a failure message stays up before returning to the watch face.
@@ -34,7 +40,7 @@ class BchSyncApp extends Application.AppBase {
         _timer = timer;
 
         Communications.makeWebRequest(
-            TIP_URL,
+            TIPS_URL,
             null,
             {
                 :method => Communications.HTTP_REQUEST_METHOD_GET,
@@ -49,13 +55,23 @@ class BchSyncApp extends Application.AppBase {
         if (_done) {
             return;
         }
-        var packed = (code == 200 && data instanceof Dictionary) ? pack(data) : null;
-        if (packed == null) {
+        var published = 0;
+        if (code == 200 && data instanceof Dictionary) {
+            var now = Time.now().value();
+            var names = NETWORKS.keys();
+            for (var i = 0; i < names.size(); i++) {
+                var packed = pack(data[names[i]], now);
+                if (packed != null) {
+                    Complications.updateComplication(NETWORKS[names[i]] as Number, {:value => packed});
+                    published++;
+                }
+            }
+        }
+        if (published == 0) {
             fail("SYNC FAILED (" + code + ")");
             return;
         }
         _done = true;
-        Complications.updateComplication(0, {:value => packed});
         System.exit();
     }
 
@@ -69,15 +85,19 @@ class BchSyncApp extends Application.AppBase {
         System.exit();
     }
 
-    //! "syncedAt,height,mtp,t0,...,t10": what the watch face expects.
-    private function pack(data as Dictionary) as String? {
+    //! One network's tip as "syncedAt,height,mtp,t0,...,t10": what the watch
+    //! face expects. Null if the answer has no such tip.
+    private function pack(data as Object?, syncedAt as Number) as String? {
+        if (!(data instanceof Dictionary)) {
+            return null;
+        }
         var height = data["height"];
         var mtp = data["mtp"];
         var times = data["times"];
         if (!(height instanceof Number) || !(mtp instanceof Number) || !(times instanceof Array)) {
             return null;
         }
-        var out = Time.now().value() + "," + height + "," + mtp;
+        var out = syncedAt + "," + height + "," + mtp;
         for (var i = 0; i < times.size(); i++) {
             if (!(times[i] instanceof Number)) {
                 return null;

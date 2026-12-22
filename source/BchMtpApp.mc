@@ -28,7 +28,9 @@ class BchMtpApp extends Application.AppBase {
     //! Called on the watch face side with whatever the sync handed over.
     function onBackgroundData(data as Application.PersistableType) as Void {
         if (data instanceof Dictionary) {
-            ChainStore.save(data);
+            // The sync says which network it fetched: the setting may have
+            // changed while it was running.
+            ChainStore.save(Networks.valid(data["net"]), data);
             WatchUi.requestUpdate();
         }
     }

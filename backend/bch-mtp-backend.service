@@ -4,7 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/bch-mtp-backend -listen 0.0.0.0:8080 -fulcrum @FULCRUM@
+ExecStart=/usr/local/bin/bch-mtp-backend -listen 0.0.0.0:8080 -fulcrum @FULCRUM@@CHIPNET@
 Restart=always
 RestartSec=2
 

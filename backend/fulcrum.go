@@ -21,14 +21,16 @@ const (
 	maxBackoff  = 15 * time.Second
 
 	idVersion   = 1
-	idSubscribe = 2
-	idPing      = 3
+	idFeatures  = 2
+	idSubscribe = 3
+	idPing      = 4
 	idFirstFree = 10
 )
 
 // follower keeps one Electrum-protocol connection to Fulcrum open, subscribed
 // to new block headers, and publishes a fresh snapshot for every new tip.
 type follower struct {
+	net   *network
 	addr  string
 	store *store
 }
@@ -59,7 +61,7 @@ func (f *follower) run(ctx context.Context) {
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
 		}
-		log.Printf("fulcrum: %v; reconnecting in %s", err, backoff)
+		log.Printf("%s: fulcrum: %v; reconnecting in %s", f.net.name, err, backoff)
 		select {
 		case <-ctx.Done():
 			return
@@ -99,7 +101,9 @@ func (f *follower) session(ctx context.Context) error {
 	if err := send(idVersion, "server.version", "bch-mtp-backend", "1.4"); err != nil {
 		return err
 	}
-	if err := send(idSubscribe, "blockchain.headers.subscribe"); err != nil {
+	// The subscription is only sent once the server has shown, by its genesis
+	// block, that it serves the chain this follower is for.
+	if err := send(idFeatures, "server.features"); err != nil {
 		return err
 	}
 
@@ -157,6 +161,19 @@ func (f *follower) session(ctx context.Context) error {
 		}
 
 		switch {
+		case msg.ID != nil && *msg.ID == idFeatures:
+			var features struct {
+				Genesis string `json:"genesis_hash"`
+			}
+			if err := json.Unmarshal(msg.Result, &features); err != nil {
+				return fmt.Errorf("bad features: %w", err)
+			}
+			if features.Genesis != f.net.genesis {
+				return fmt.Errorf("server is not on %s (genesis %q)", f.net.name, features.Genesis)
+			}
+			if err := send(idSubscribe, "blockchain.headers.subscribe"); err != nil {
+				return err
+			}
 		case msg.Method == "blockchain.headers.subscribe" && len(msg.Params) == 1:
 			if err := onTip(msg.Params[0]); err != nil {
 				return err
@@ -186,7 +203,7 @@ func (f *follower) session(ctx context.Context) error {
 				return err
 			}
 			f.store.publish(snap)
-			log.Printf("tip: height=%d mtp=%d", snap.height, snap.mtp)
+			log.Printf("%s: tip: height=%d mtp=%d", f.net.name, snap.height, snap.mtp)
 		}
 	}
 }

@@ -1,4 +1,10 @@
 <settings>
+    <setting propertyKey="@Properties.Network" title="@Strings.NetworkTitle">
+        <settingConfig type="list">
+            <listEntry value="0">@Strings.NetworkMainnet</listEntry>
+            <listEntry value="1">@Strings.NetworkChipnet</listEntry>
+        </settingConfig>
+    </setting>
     <setting propertyKey="@Properties.MainValue" title="@Strings.MainValueTitle">
         <settingConfig type="list">
             <listEntry value="0">@Strings.MainValueMtp</listEntry>

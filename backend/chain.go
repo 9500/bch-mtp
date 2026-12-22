@@ -16,6 +16,26 @@ const (
 	mtpSpan    = 11 // blocks whose median timestamp is the MTP
 )
 
+// network is one chain the backend can follow.
+type network struct {
+	name string
+	// genesis is the hash of block 0, checked so that a server for another
+	// chain is never served under this name. Chipnet shares its genesis block
+	// with testnet4.
+	genesis string
+}
+
+var (
+	mainnet = &network{
+		name:    "mainnet",
+		genesis: "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+	}
+	chipnet = &network{
+		name:    "chipnet",
+		genesis: "000000001dd410c49a788668ce26751718cc797474d3152a5fc073dd44fd9f7b",
+	}
+)
+
 // snapshot is one chain tip, with the response body already rendered so a
 // request only has to copy bytes.
 type snapshot struct {

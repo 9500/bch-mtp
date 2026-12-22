@@ -1,13 +1,34 @@
 import Toybox.Application;
 import Toybox.Lang;
 
-//! What the watch knows about the chain, as of its last successful sync.
+//! The chains the watch face can follow. The values are those of the
+//! "Network" setting, and index the per-network tables.
+(:background)
+module Networks {
+
+    const MAINNET = 0;
+    const CHIPNET = 1;
+    const COUNT = 2;
+
+    //! The network picked in the settings.
+    function current() as Number {
+        return valid(Properties.getValue("Network"));
+    }
+
+    //! `value` if it names a network, otherwise mainnet.
+    function valid(value as Object?) as Number {
+        return (value instanceof Number && value == CHIPNET) ? CHIPNET : MAINNET;
+    }
+}
+
+//! What the watch knows about a chain, as of its last successful sync.
 class ChainState {
     //! Height of the chain tip.
     var height as Number;
     //! Median time past: the median timestamp of the last 11 blocks.
     var mtp as Number;
-    //! Timestamps of the last 11 blocks, oldest first.
+    //! Timestamps of the last 11 blocks, sorted, earliest first. Blocks need
+    //! not be in time order on the chain; the middle one here is the MTP.
     var blockTimes as Array<Number>;
     //! Unix time, by the watch's clock, of the sync that fetched this.
     var syncedAt as Number;
@@ -20,31 +41,35 @@ class ChainState {
     }
 }
 
-//! Keeps the last synced chain state, in memory and across restarts.
+//! Keeps the last synced state of each network, in memory and across
+//! restarts, so switching network shows what was last known about it.
 module ChainStore {
 
-    const STORAGE_KEY = "chain";
+    const STORAGE_KEYS = ["chain", "chain-chipnet"];
+    //! Timestamp of the Bitcoin genesis block. No block is older, so a sync
+    //! result with an earlier block time is not one.
+    const EARLIEST_BLOCK_TIME = 1231006505;
 
-    var cached as ChainState? = null;
-    var loaded as Boolean = false;
+    var cached as Array<ChainState?> = [null, null];
+    var loaded as Array<Boolean> = [false, false];
 
-    //! The last synced state, or null if the watch has never synced.
-    function get() as ChainState? {
-        if (!loaded) {
-            cached = parse(Application.Storage.getValue(STORAGE_KEY));
-            loaded = true;
+    //! The last synced state of a network, or null if it has never synced.
+    function get(net as Number) as ChainState? {
+        if (!loaded[net]) {
+            cached[net] = parse(Application.Storage.getValue(STORAGE_KEYS[net]));
+            loaded[net] = true;
         }
-        return cached;
+        return cached[net];
     }
 
     //! Accepts a sync result. Malformed data, or data older than what is
     //! already held, is ignored, so the previous state stays and simply ages.
-    function save(data as Dictionary) as Void {
+    function save(net as Number, data as Dictionary) as Void {
         var state = parse(data);
-        var current = get();
+        var current = get(net);
         if (state != null && (current == null || state.syncedAt > current.syncedAt)) {
-            Application.Storage.setValue(STORAGE_KEY, data as Dictionary<String, Number or Array<Number> >);
-            cached = state;
+            Application.Storage.setValue(STORAGE_KEYS[net], data as Dictionary<String, Number or Array<Number> >);
+            cached[net] = state;
         }
     }
 
@@ -59,11 +84,21 @@ module ChainStore {
         if (!(height instanceof Number) || !(mtp instanceof Number) || !(syncedAt instanceof Number) || !(times instanceof Array)) {
             return null;
         }
+        // Insertion sort into a copy: the list is short and nearly sorted.
+        var sorted = [] as Array<Number>;
         for (var i = 0; i < times.size(); i++) {
-            if (!(times[i] instanceof Number)) {
+            var t = times[i];
+            if (!(t instanceof Number) || t < EARLIEST_BLOCK_TIME) {
                 return null;
             }
+            var at = sorted.size();
+            sorted.add(t);
+            while (at > 0 && sorted[at - 1] > t) {
+                sorted[at] = sorted[at - 1];
+                at--;
+            }
+            sorted[at] = t;
         }
-        return new ChainState(height, mtp, times as Array<Number>, syncedAt);
+        return new ChainState(height, mtp, sorted, syncedAt);
     }
 }

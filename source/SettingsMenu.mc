@@ -4,6 +4,7 @@ import Toybox.WatchUi;
 
 //! Property key => the labels of its values, in value order.
 const SETTING_OPTIONS = {
+    "Network" => ["Mainnet", "Chipnet"],
     "MainValue" => ["Median time past", "Block height"],
     "OfflineFallback" => ["Clock takes over", "Unix time"]
 };
@@ -17,6 +18,7 @@ class SettingsMenu extends WatchUi.Menu2 {
 
     function initialize() {
         Menu2.initialize({:title => "BCH MTP"});
+        addItem(new WatchUi.MenuItem("Network", settingLabel("Network"), "Network", null));
         addItem(new WatchUi.MenuItem("Main value", settingLabel("MainValue"), "MainValue", null));
         addItem(new WatchUi.MenuItem("When sync is down", settingLabel("OfflineFallback"), "OfflineFallback", null));
     }
