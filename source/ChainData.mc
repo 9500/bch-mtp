@@ -9,6 +9,8 @@ module Networks {
     const MAINNET = 0;
     const CHIPNET = 1;
     const COUNT = 2;
+    //! What the backend calls them.
+    const NAMES = ["mainnet", "chipnet"];
 
     //! The network picked in the settings.
     function current() as Number {
@@ -52,6 +54,8 @@ module ChainStore {
 
     var cached as Array<ChainState?> = [null, null];
     var loaded as Array<Boolean> = [false, false];
+    //! Count of the last hand-over taken from storage.
+    var takenHandoff as Number? = null;
 
     //! The last synced state of a network, or null if it has never synced.
     function get(net as Number) as ChainState? {
@@ -71,6 +75,41 @@ module ChainStore {
             Application.Storage.setValue(STORAGE_KEYS[net], data as Dictionary<String, Number or Array<Number> >);
             cached[net] = state;
         }
+    }
+
+    //! Takes a sync result that the background service left in storage and
+    //! that has not been taken yet. True if there was one.
+    function takeStoredHandoff() as Boolean {
+        var count = Application.Storage.getValue(Handoff.COUNT_KEY);
+        if (!(count instanceof Number) || count.equals(takenHandoff)) {
+            return false;
+        }
+        takenHandoff = count;
+        return takeHandoff(Application.Storage.getValue(Handoff.DATA_KEY));
+    }
+
+    //! Accepts a sync result as the background service hands it over (see
+    //! Handoff): {"syncedAt" => time, "tips" => {"mainnet" => tip, ...}}.
+    //! True if it held a tip. Taking the same one twice does no harm.
+    function takeHandoff(data as Object?) as Boolean {
+        if (!(data instanceof Dictionary)) {
+            return false;
+        }
+        var syncedAt = data["syncedAt"];
+        var tips = data["tips"];
+        if (!(syncedAt instanceof Number) || !(tips instanceof Dictionary)) {
+            return false;
+        }
+        var found = false;
+        for (var net = 0; net < Networks.COUNT; net++) {
+            var tip = tips[Networks.NAMES[net]];
+            if (tip instanceof Dictionary) {
+                tip.put("syncedAt", syncedAt);
+                save(net, tip);
+                found = true;
+            }
+        }
+        return found;
     }
 
     function parse(data as Object?) as ChainState? {

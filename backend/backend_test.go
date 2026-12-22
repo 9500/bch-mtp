@@ -359,3 +359,156 @@ func TestTwoNetworks(t *testing.T) {
 		t.Errorf("tips with only chipnet up: %+v", got)
 	}
 }
+
+// openStream starts a server with timeouts far shorter than the test takes,
+// to show that a stream outlives them, and opens a stream on it. The returned
+// function reads the next line that is not blank.
+func openStream(t *testing.T, handler *api) (resp *http.Response, nextLine func() string) {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(handler)
+	srv.Config.ReadTimeout = 50 * time.Millisecond
+	srv.Config.WriteTimeout = 50 * time.Millisecond
+	srv.Config.RegisterOnShutdown(func() { close(handler.closing) })
+	srv.Start()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(func() {
+		cancel()
+		srv.Close()
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	lines := bufio.NewReader(resp.Body)
+	return resp, func() string {
+		t.Helper()
+		for {
+			line, err := lines.ReadString('\n')
+			if err != nil {
+				t.Fatalf("stream ended: %v", err)
+			}
+			if line = strings.TrimRight(line, "\n"); line != "" {
+				return line
+			}
+		}
+	}
+}
+
+func TestStreamSendsTipsAtOnceAndOnEachBlock(t *testing.T) {
+	handler := newAPI(30*time.Second, 20*time.Millisecond)
+	main := handler.follow(mainnet, time.Now())
+	chip := handler.follow(chipnet, time.Now())
+	main.publish(testSnapshot(t, 500, 1000))
+
+	resp, nextLine := openStream(t, handler)
+	if got := resp.Header.Get("Content-Type"); got != "text/event-stream" {
+		t.Errorf("Content-Type = %q", got)
+	}
+	// nextEvent skips the keep-alive lines.
+	nextEvent := func() map[string]struct{ Height int } {
+		t.Helper()
+		for {
+			line := nextLine()
+			if line == ": keep-alive" {
+				continue
+			}
+			data, isData := strings.CutPrefix(line, "data: ")
+			if !isData {
+				t.Fatalf("unexpected line %q", line)
+			}
+			var tips map[string]struct{ Height int }
+			if err := json.Unmarshal([]byte(data), &tips); err != nil {
+				t.Fatalf("event %q: %v", data, err)
+			}
+			return tips
+		}
+	}
+
+	if tips := nextEvent(); len(tips) != 1 || tips["mainnet"].Height != 500 {
+		t.Errorf("first event = %v, want the mainnet tip at 500", tips)
+	}
+	// Well past the server's timeouts, the stream is still open.
+	time.Sleep(150 * time.Millisecond)
+	chip.publish(testSnapshot(t, 70, 2000))
+	if tips := nextEvent(); len(tips) != 2 || tips["chipnet"].Height != 70 {
+		t.Errorf("after a chipnet block: %v", tips)
+	}
+	main.publish(testSnapshot(t, 501, 1600))
+	if tips := nextEvent(); tips["mainnet"].Height != 501 || tips["chipnet"].Height != 70 {
+		t.Errorf("after a mainnet block: %v", tips)
+	}
+}
+
+func TestStreamKeepsAliveAndReportsLostNetworks(t *testing.T) {
+	handler := newAPI(30*time.Second, 20*time.Millisecond)
+	main := handler.follow(mainnet, time.Now())
+
+	_, nextLine := openStream(t, handler)
+	if line := nextLine(); line != "data: {}" {
+		t.Errorf("with no tip yet, first line = %q, want an empty event", line)
+	}
+	if line := nextLine(); line != ": keep-alive" {
+		t.Errorf("while idle, got %q, want a keep-alive", line)
+	}
+	main.publish(testSnapshot(t, 500, 1000))
+	for line := nextLine(); !strings.HasPrefix(line, `data: {"mainnet":`); line = nextLine() {
+		if line != ": keep-alive" {
+			t.Fatalf("unexpected line %q", line)
+		}
+	}
+	// The upstream link has been down for longer than the grace period: the
+	// tip is no longer vouched for, and the stream says so by itself.
+	main.markDown(time.Now().Add(-time.Minute))
+	for line := nextLine(); line != "data: {}"; line = nextLine() {
+		if line != ": keep-alive" {
+			t.Fatalf("unexpected line %q", line)
+		}
+	}
+}
+
+func TestStreamEndsWhenClientLeavesOrServerStops(t *testing.T) {
+	handler := newAPI(30*time.Second, time.Hour)
+	handler.follow(mainnet, time.Now())
+
+	resp, nextLine := openStream(t, handler)
+	nextLine()
+	if n := handler.streams.Load(); n != 1 {
+		t.Fatalf("open streams = %d, want 1", n)
+	}
+	resp.Body.Close()
+	waitFor(t, "the stream to be released", func() bool { return handler.streams.Load() == 0 })
+
+	// A stream still open when the server shuts down is ended by it.
+	done := make(chan struct{})
+	go func() {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/stream", nil))
+		close(done)
+	}()
+	waitFor(t, "the stream to open", func() bool { return handler.streams.Load() == 1 })
+	close(handler.closing)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream still open after shutdown")
+	}
+}
+
+func TestStreamRefusedWhenFull(t *testing.T) {
+	handler := newAPI(30*time.Second, time.Hour)
+	handler.follow(mainnet, time.Now())
+	handler.streams.Store(maxStreams)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/stream", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", rec.Code)
+	}
+	if n := handler.streams.Load(); n != maxStreams {
+		t.Errorf("open streams = %d after a refusal, want %d", n, maxStreams)
+	}
+}

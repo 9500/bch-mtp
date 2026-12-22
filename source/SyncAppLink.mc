@@ -4,32 +4,60 @@ import Toybox.WatchUi;
 
 //! Picks up the chain tips published by the companion "BCH Sync" app.
 //!
-//! A watch face may only fetch every five minutes, but an app may fetch at
-//! once. The sync app fetches, publishes the result as complications (the
-//! one way Garmin lets an app hand data to a watch face), one per network,
-//! and exits. The watch face restarts when the app exits, and reads the
-//! values here.
-class ManualSync {
+//! The sync app fetches the tips and publishes them as complications (the
+//! one way Garmin lets an app hand data to a watch face), one per network.
+//! It does so every five minutes from a background timer of its own, and at
+//! once when the user opens it: a watch face may only fetch every five
+//! minutes, but an app may fetch whenever it likes.
+//!
+//! It also publishes when its timer last ran. The watch face times its own
+//! fetch by that (see SyncSchedule).
+class SyncAppLink {
 
     //! Indexed by network. Must match the complications' long labels in the
     //! sync app.
     const TIP_LABELS = ["BCH chain tip", "BCH chipnet tip"];
 
+    //! Must match the long label of the sync app's timer complication.
+    const TIMER_LABEL = "BCH sync timer";
+
     private var _tipIds as Array<Complications.Id?> = [null, null];
+    private var _timerId as Complications.Id? = null;
+    //! The value last read for each network, so it is unpacked only once.
+    private var _seen as Array<String?> = [null, null];
+    //! The timer run last read, so it is stored only once.
+    private var _timerRanAt as Number = 0;
 
     //! Subscribes to the sync app's data and reads what is already published.
     function start() as Void {
         Complications.registerComplicationChangeCallback(method(:onChanged));
-        findTips();
+        findComplications();
+        for (var net = 0; net < Networks.COUNT; net++) {
+            subscribe(_tipIds[net]);
+        }
+        subscribe(_timerId);
+        refresh();
+    }
+
+    //! Reads everything the sync app has published. The watch face also
+    //! calls this now and then: a change is not always announced.
+    function refresh() as Void {
         for (var net = 0; net < Networks.COUNT; net++) {
             var id = _tipIds[net];
             if (id != null) {
                 try {
-                    Complications.subscribeToUpdates(id);
                     read(net, id);
                 } catch (e) {
-                    // Sync app removed, or no free subscription: carry on without it.
+                    _tipIds[net] = null;    // the sync app was uninstalled
                 }
+            }
+        }
+        var timerId = _timerId;
+        if (timerId != null) {
+            try {
+                readTimer(timerId);
+            } catch (e) {
+                _timerId = null;
             }
         }
     }
@@ -50,21 +78,31 @@ class ManualSync {
         return false;
     }
 
+    //! One of the sync app's values changed. It publishes them together,
+    //! so read them all.
     function onChanged(id as Complications.Id) as Void {
+        var ours = id.equals(_timerId);
         for (var net = 0; net < Networks.COUNT; net++) {
-            if (id.equals(_tipIds[net])) {
-                try {
-                    read(net, id);
-                } catch (e) {
-                    _tipIds[net] = null;    // the sync app was uninstalled
-                }
+            ours = ours || id.equals(_tipIds[net]);
+        }
+        if (ours) {
+            refresh();
+        }
+    }
+
+    private function subscribe(id as Complications.Id?) as Void {
+        if (id != null) {
+            try {
+                Complications.subscribeToUpdates(id);
+            } catch (e) {
+                // No free subscription: refresh() still reads the value.
             }
         }
     }
 
     //! Looks up the sync app's complications. They stay null if the app is
     //! not installed.
-    private function findTips() as Void {
+    private function findComplications() as Void {
         var all = Complications.getComplications();
         var c = all.next();
         while (c != null) {
@@ -74,6 +112,9 @@ class ManualSync {
                         _tipIds[net] = c.complicationId;
                     }
                 }
+                if (TIMER_LABEL.equals(c.longLabel)) {
+                    _timerId = c.complicationId;
+                }
             }
             c = all.next();
         }
@@ -81,12 +122,21 @@ class ManualSync {
 
     private function read(net as Number, id as Complications.Id) as Void {
         var value = Complications.getComplication(id).value;
-        if (value instanceof String) {
+        if (value instanceof String && !value.equals(_seen[net])) {
+            _seen[net] = value;
             var data = unpack(value);
             if (data != null) {
                 ChainStore.save(net, data);     // ignored unless newer than what we have
                 WatchUi.requestUpdate();
             }
+        }
+    }
+
+    private function readTimer(id as Complications.Id) as Void {
+        var ranAt = Complications.getComplication(id).value;
+        if (ranAt instanceof Number && ranAt != _timerRanAt) {
+            _timerRanAt = ranAt;
+            SyncSchedule.setPartner(ranAt);
         }
     }
 

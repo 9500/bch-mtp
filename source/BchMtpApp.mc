@@ -2,22 +2,21 @@ import Toybox.Application;
 import Toybox.Background;
 import Toybox.Lang;
 import Toybox.System;
-import Toybox.Time;
 import Toybox.WatchUi;
 
 (:background)
 class BchMtpApp extends Application.AppBase {
-
-    //! Garmin does not allow a shorter interval than five minutes.
-    const SYNC_INTERVAL_SECONDS = 300;
 
     function initialize() {
         AppBase.initialize();
     }
 
     function getInitialView() as [Views] or [Views, InputDelegates] {
-        Background.registerForTemporalEvent(new Time.Duration(SYNC_INTERVAL_SECONDS));
+        // The view comes first: it reads the sync app's timer, which the
+        // schedule goes by.
         var view = new BchMtpView();
+        SyncSchedule.arm(false);
+        listenForPhone();
         return [view, new BchMtpDelegate(view)];
     }
 
@@ -27,11 +26,22 @@ class BchMtpApp extends Application.AppBase {
 
     //! Called on the watch face side with whatever the sync handed over.
     function onBackgroundData(data as Application.PersistableType) as Void {
-        if (data instanceof Dictionary) {
-            // The sync says which network it fetched: the setting may have
-            // changed while it was running.
-            ChainStore.save(Networks.valid(data["net"]), data);
+        if (ChainStore.takeHandoff(data)) {
             WatchUi.requestUpdate();
+        }
+    }
+
+    //! Asks to be woken by messages from the phone app. Done afresh on every
+    //! start: installing a new build drops the registration, and registering
+    //! over an old one has been seen to do nothing.
+    private function listenForPhone() as Void {
+        try {
+            if (Background has :registerForPhoneAppMessageEvent) {
+                Background.deletePhoneAppMessageEvent();
+                Background.registerForPhoneAppMessageEvent();
+            }
+        } catch (e) {
+            // The timer still syncs.
         }
     }
 

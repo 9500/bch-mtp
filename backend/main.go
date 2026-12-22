@@ -4,7 +4,8 @@
 //
 // For each network it follows a Fulcrum server over the Electrum protocol, is
 // told about each new block as it happens, and answers every request from
-// memory.
+// memory. The phone app holds a stream open (/v1/stream) and is sent each new
+// tip as it arrives.
 package main
 
 import (
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"os/signal"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -39,6 +41,27 @@ type api struct {
 	// link drops. Past that, requests fail so the watch shows its data as old
 	// instead of trusting a tip that may have moved.
 	grace time.Duration
+	// hub wakes the open streams when a tip changes.
+	hub *hub
+	// keepAlive is how often an idle stream is sent a comment line.
+	keepAlive time.Duration
+	// streams counts the open streams.
+	streams atomic.Int32
+	// closing is closed when the server shuts down, to end the streams.
+	closing chan struct{}
+}
+
+// newAPI returns an api that follows no network yet.
+func newAPI(grace, keepAlive time.Duration) *api {
+	return &api{grace: grace, hub: newHub(), keepAlive: keepAlive, closing: make(chan struct{})}
+}
+
+// follow adds a network and returns the store its tips are to be published in.
+func (a *api) follow(net *network, now time.Time) *store {
+	st := newStore(now)
+	st.changed = a.hub.wake
+	a.sources = append(a.sources, &source{net: net, store: st})
+	return st
 }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +77,8 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.serveTip(w, chipnet)
 	case "/v1/tips":
 		a.serveTips(w)
+	case "/v1/stream":
+		a.serveStream(w, r)
 	case "/health":
 		a.serveHealth(w)
 	default:
@@ -95,9 +120,20 @@ func (a *api) serveTip(w http.ResponseWriter, net *network) {
 }
 
 // serveTips answers with the tip of every network that has one to serve, as
-// {"mainnet":{...},"chipnet":{...}}. The sync app uses it to refresh both
+// {"mainnet":{...},"chipnet":{...}}. The watch apps use it to refresh both
 // networks with a single request.
 func (a *api) serveTips(w http.ResponseWriter) {
+	body := a.tipsBody()
+	if body == nil {
+		writeJSON(w, http.StatusServiceUnavailable, bodyDown)
+		return
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// tipsBody renders the tips of every network that has one to serve, on one
+// line. It is nil when none has.
+func (a *api) tipsBody() []byte {
 	body := make([]byte, 0, 512)
 	for _, src := range a.sources {
 		snap := src.store.current(a.grace)
@@ -114,10 +150,9 @@ func (a *api) serveTips(w http.ResponseWriter) {
 		body = append(body, snap.body[:len(snap.body)-1]...) // without its newline
 	}
 	if len(body) == 0 {
-		writeJSON(w, http.StatusServiceUnavailable, bodyDown)
-		return
+		return nil
 	}
-	writeJSON(w, http.StatusOK, append(body, "}\n"...))
+	return append(body, "}\n"...)
 }
 
 // serveHealth reports every followed network. It is healthy only when all of
@@ -159,17 +194,17 @@ func main() {
 	fulcrum := flag.String("fulcrum", "127.0.0.1:50001", "mainnet Fulcrum address (Electrum protocol, plain TCP)")
 	chipnetFulcrum := flag.String("chipnet-fulcrum", "", "chipnet Fulcrum address; empty to not follow chipnet")
 	grace := flag.Duration("grace", 30*time.Second, "how long to keep serving after a Fulcrum link drops")
+	keepAlive := flag.Duration("stream-keepalive", 30*time.Second, "how often an idle /v1/stream connection is sent a keep-alive line")
 	flag.Parse()
 	log.SetFlags(0) // journald adds the timestamps
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	handler := &api{grace: *grace}
+	handler := newAPI(*grace, *keepAlive)
 	follow := func(net *network, addr string) {
-		src := &source{net: net, store: newStore(time.Now())}
-		handler.sources = append(handler.sources, src)
-		go (&follower{net: net, addr: addr, store: src.store}).run(ctx)
+		st := handler.follow(net, time.Now())
+		go (&follower{net: net, addr: addr, store: st}).run(ctx)
 		log.Printf("following %s through fulcrum at %s", net.name, addr)
 	}
 	follow(mainnet, *fulcrum)
@@ -186,6 +221,7 @@ func main() {
 		IdleTimeout:       90 * time.Second,
 		MaxHeaderBytes:    8 << 10,
 	}
+	srv.RegisterOnShutdown(func() { close(handler.closing) })
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)

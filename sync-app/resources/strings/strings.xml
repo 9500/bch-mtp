@@ -5,4 +5,6 @@
     <string id="TipShortLabel">BCH</string>
     <string id="ChipnetTipLabel">BCH chipnet tip</string>
     <string id="ChipnetTipShortLabel">CHIP</string>
+    <string id="TimerLabel">BCH sync timer</string>
+    <string id="TimerShortLabel">SYNC</string>
 </strings>

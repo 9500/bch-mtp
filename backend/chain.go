@@ -84,6 +84,8 @@ type store struct {
 	snap atomic.Pointer[snapshot]
 	// downSince is the Unix time the upstream link was lost, 0 while it is up.
 	downSince atomic.Int64
+	// changed, if set, is called after each new snapshot.
+	changed func()
 }
 
 func newStore(now time.Time) *store {
@@ -95,6 +97,9 @@ func newStore(now time.Time) *store {
 func (s *store) publish(snap *snapshot) {
 	s.snap.Store(snap)
 	s.downSince.Store(0)
+	if s.changed != nil {
+		s.changed()
+	}
 }
 
 func (s *store) markDown(now time.Time) {

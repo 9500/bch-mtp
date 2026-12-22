@@ -32,20 +32,24 @@ class BchMtpView extends WatchUi.WatchFace {
     private const RULER_HALF = 90;
     private const TICK_GAP = 4;
 
+    //! Seconds between two looks at the syncing (see checkSync).
+    private const SYNC_CHECK_SECONDS = 20;
+
     private var _cx as Number = 130;
     //! Network tag and accent colour: "BCH" in green, or "CHIPNET" in blue.
     private var _tag as String = "BCH";
     private var _accent as Number = C_BCH;
-    private var _manualSync as ManualSync = new ManualSync();
+    private var _syncApp as SyncAppLink = new SyncAppLink();
+    private var _syncCheckedAt as Number = 0;
 
     function initialize() {
         WatchFace.initialize();
-        _manualSync.start();
+        _syncApp.start();
     }
 
     //! Runs the sync app. False if it is not installed.
     function launchSync() as Boolean {
-        return _manualSync.launch();
+        return _syncApp.launch();
     }
 
     function onUpdate(dc as Dc) as Void {
@@ -57,6 +61,10 @@ class BchMtpView extends WatchUi.WatchFace {
         }
 
         var now = Time.now().value();
+        if (now - _syncCheckedAt >= SYNC_CHECK_SECONDS || now < _syncCheckedAt) {
+            _syncCheckedAt = now;
+            checkSync();
+        }
         var net = Networks.current();
         var state = ChainStore.get(net);
         _tag = (net == Networks.CHIPNET) ? "CHIPNET" : "BCH";
@@ -78,6 +86,19 @@ class BchMtpView extends WatchUi.WatchFace {
             drawUnixFallback(dc, now, state, ageMin);
         } else {
             drawClockFallback(dc, state, ageMin, heightIsMain);
+        }
+    }
+
+    //! Looks after the syncing from the watch face's side: takes what the
+    //! background service or the sync app has brought without announcing
+    //! it, and sets the next background run again if it went missing.
+    private function checkSync() as Void {
+        try {
+            ChainStore.takeStoredHandoff();
+            _syncApp.refresh();
+            SyncSchedule.armIfMissed();
+        } catch (e) {
+            // Drawing the face matters more.
         }
     }
 

@@ -5,3 +5,10 @@ sync-app/bin/
 # Backend build output
 backend/bch-mtp-backend
 backend/*.out
+
+# Phone app build output
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/

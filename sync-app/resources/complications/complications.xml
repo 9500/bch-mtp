@@ -8,4 +8,10 @@
         longLabel="@Strings.ChipnetTipLabel"
         shortLabel="@Strings.ChipnetTipShortLabel"
         icon="@Drawables.ComplicationIcon" />
+    <!-- When the app's background timer last ran, as Unix time. The watch
+         face times its own fetch by it. -->
+    <complication id="2" access="private"
+        longLabel="@Strings.TimerLabel"
+        shortLabel="@Strings.TimerShortLabel"
+        icon="@Drawables.ComplicationIcon" />
 </complications>

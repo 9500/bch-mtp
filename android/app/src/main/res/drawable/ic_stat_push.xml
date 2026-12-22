@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar icon: the block ruler, in one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF" android:pathData="M3,17h18v2h-18z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M4,12h2v5h-2zM8,12h2v5h-2zM15,12h2v5h-2zM19,12h2v5h-2z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M11,5h2v12h-2z" />
+</vector>

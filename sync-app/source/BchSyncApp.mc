@@ -1,23 +1,24 @@
 import Toybox.Application;
-import Toybox.Communications;
-import Toybox.Complications;
 import Toybox.Lang;
 import Toybox.System;
-import Toybox.Time;
 import Toybox.Timer;
 import Toybox.WatchUi;
 
-//! One-shot sync: fetch the chain tips, publish them for the watch face, exit.
-//! A watch face may only fetch every five minutes; an app may fetch at once.
+//! Keeps the watch face supplied with chain tips, in two ways.
+//!
+//! Opened by the user, it is a one-shot sync: fetch the tips, publish them
+//! for the watch face, exit. A watch face may only fetch every five minutes;
+//! an app may fetch at once.
+//!
+//! It also has a background timer (see TimerSync) that does the same every
+//! five minutes without being opened.
 //!
 //! The app cannot see which network the watch face is set to, so it fetches
 //! every network the backend follows, in one request, and publishes each as
 //! its own complication. The watch face shows the one it is set to.
+(:background)
 class BchSyncApp extends Application.AppBase {
 
-    const TIPS_URL = "https://watch.9500.cash/v1/tips";
-    //! Key in the answer => id of the complication that carries it.
-    const NETWORKS = {"mainnet" => 0, "chipnet" => 1};
     //! Give up if the phone has not answered by then.
     const TIMEOUT_MS = 15000;
     //! How long a failure message stays up before returning to the watch face.
@@ -39,15 +40,8 @@ class BchSyncApp extends Application.AppBase {
         timer.start(method(:onTimeout), TIMEOUT_MS, false);
         _timer = timer;
 
-        Communications.makeWebRequest(
-            TIPS_URL,
-            null,
-            {
-                :method => Communications.HTTP_REQUEST_METHOD_GET,
-                :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
-            },
-            method(:onResponse)
-        );
+        Publisher.startTimer();
+        Publisher.fetch(method(:onResponse));
         return [view];
     }
 
@@ -55,18 +49,7 @@ class BchSyncApp extends Application.AppBase {
         if (_done) {
             return;
         }
-        var published = 0;
-        if (code == 200 && data instanceof Dictionary) {
-            var now = Time.now().value();
-            var names = NETWORKS.keys();
-            for (var i = 0; i < names.size(); i++) {
-                var packed = pack(data[names[i]], now);
-                if (packed != null) {
-                    Complications.updateComplication(NETWORKS[names[i]] as Number, {:value => packed});
-                    published++;
-                }
-            }
-        }
+        var published = Publisher.publish(code, data);
         if (published == 0) {
             fail("SYNC FAILED (" + code + ")");
             return;
@@ -85,26 +68,18 @@ class BchSyncApp extends Application.AppBase {
         System.exit();
     }
 
-    //! One network's tip as "syncedAt,height,mtp,t0,...,t10": what the watch
-    //! face expects. Null if the answer has no such tip.
-    private function pack(data as Object?, syncedAt as Number) as String? {
-        if (!(data instanceof Dictionary)) {
-            return null;
-        }
-        var height = data["height"];
-        var mtp = data["mtp"];
-        var times = data["times"];
-        if (!(height instanceof Number) || !(mtp instanceof Number) || !(times instanceof Array)) {
-            return null;
-        }
-        var out = syncedAt + "," + height + "," + mtp;
-        for (var i = 0; i < times.size(); i++) {
-            if (!(times[i] instanceof Number)) {
-                return null;
-            }
-            out += "," + times[i];
-        }
-        return out;
+    function getServiceDelegate() as [System.ServiceDelegate] {
+        return [new TimerSync()];
+    }
+
+    //! Called in the background when the app is installed or updated: starts
+    //! the timer without the app having to be opened first.
+    function onAppInstall() as Void {
+        Publisher.startTimer();
+    }
+
+    function onAppUpdate() as Void {
+        Publisher.startTimer();
     }
 
     private function fail(message as String) as Void {

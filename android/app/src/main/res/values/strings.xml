@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BCH MTP Push</string>
+
+    <string name="intro">Sends each new Bitcoin Cash block to the BCH MTP watch face within seconds. Without this app the watch fetches the chain tip itself, every few minutes.</string>
+    <string name="enabled">Forward new blocks to the watch</string>
+    <string name="networks">Forward the blocks of</string>
+    <string name="mainnet">Mainnet</string>
+    <string name="chipnet">Chipnet</string>
+    <string name="networks_hint">Each forwarded block wakes the watch face, which costs the watch some battery. Tick only the network the watch face is set to.</string>
+
+    <string name="status_title">Status</string>
+    <string name="backend_title">Backend</string>
+    <string name="watch_title">Watch</string>
+    <string name="push_title">Last block forwarded</string>
+    <string name="starting">Starting…</string>
+
+    <string name="backend_connecting">Connecting…</string>
+    <string name="backend_up">Connected. %1$s (heard at %2$s)</string>
+    <string name="backend_no_tips">Connected, but the backend has no chain tip to give right now.</string>
+    <string name="backend_down">Not connected: %1$s. Trying again.</string>
+
+    <string name="watch_starting">Connecting to Garmin Connect…</string>
+    <string name="watch_no_garmin_connect">The Garmin Connect app is not installed on this phone.</string>
+    <string name="watch_old_garmin_connect">The Garmin Connect app on this phone is too old. Update it.</string>
+    <string name="watch_failed">Garmin Connect is not answering. Open the Garmin Connect app; trying again every minute.</string>
+    <string name="watch_none_paired">No watch is paired in Garmin Connect.</string>
+    <string name="watch_not_connected">The watch is not connected to the phone.</string>
+    <string name="watch_connected">%1$s is connected.</string>
+    <string name="watch_no_face">%1$s is connected, but the BCH MTP watch face is not installed on it.</string>
+
+    <string name="push_none">None yet. The next block is forwarded as it arrives.</string>
+    <string name="push_taken">At %1$s, taken by Garmin Connect.</string>
+    <string name="push_failed">At %1$s, not delivered: %2$s. Trying again.</string>
+    <string name="push_count">Since the app started: %1$d delivered, %2$d failed.</string>
+    <string name="push_unanswered">Garmin Connect did not answer</string>
+    <string name="push_no_watch">no watch connected</string>
+
+    <string name="allow_notifications">Allow the status notification</string>
+    <string name="allow_background">Let this app run while the phone sleeps</string>
+    <string name="allow_background_why">Android saves battery by cutting off apps while the phone sleeps. Blocks would then reach the watch late, or not at all. Garmin Connect needs the same permission.</string>
+
+    <string name="channel_name">Forwarding</string>
+    <string name="notification_starting">Starting…</string>
+    <string name="notification_no_backend">Not connected to the backend</string>
+    <string name="notification_no_garmin_connect">Garmin Connect is not answering</string>
+    <string name="notification_no_watch">The watch is not connected</string>
+    <string name="notification_ready">Waiting for the next block</string>
+    <string name="notification_sent">Last block forwarded at %1$s</string>
+    <string name="notification_not_sent">A block could not be forwarded at %1$s</string>
+</resources>
