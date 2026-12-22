@@ -1,0 +1,6 @@
+<strings>
+    <string id="AppName">BCH Sync</string>
+    <!-- The watch face finds this app's data by this exact label. -->
+    <string id="TipLabel">BCH chain tip</string>
+    <string id="TipShortLabel">BCH</string>
+</strings>

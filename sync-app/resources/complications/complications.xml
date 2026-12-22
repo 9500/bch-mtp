@@ -1,0 +1,7 @@
+<complications>
+    <!-- Private: only apps signed with the same developer key can read it. -->
+    <complication id="0" access="private"
+        longLabel="@Strings.TipLabel"
+        shortLabel="@Strings.TipShortLabel"
+        icon="@Drawables.ComplicationIcon" />
+</complications>

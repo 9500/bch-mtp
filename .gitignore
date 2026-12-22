@@ -1,0 +1,7 @@
+# Connect IQ build output
+bin/
+sync-app/bin/
+
+# Backend build output
+backend/bch-mtp-backend
+backend/*.out

@@ -1,0 +1,5 @@
+project.manifest = manifest.xml
+
+# The sync app in sync-app/ is a separate project: keep its files out of this one.
+base.sourcePath = source
+base.resourcePath = resources

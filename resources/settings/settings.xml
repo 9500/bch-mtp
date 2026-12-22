@@ -1,0 +1,14 @@
+<settings>
+    <setting propertyKey="@Properties.MainValue" title="@Strings.MainValueTitle">
+        <settingConfig type="list">
+            <listEntry value="0">@Strings.MainValueMtp</listEntry>
+            <listEntry value="1">@Strings.MainValueHeight</listEntry>
+        </settingConfig>
+    </setting>
+    <setting propertyKey="@Properties.OfflineFallback" title="@Strings.OfflineFallbackTitle">
+        <settingConfig type="list">
+            <listEntry value="0">@Strings.OfflineFallbackClock</listEntry>
+            <listEntry value="1">@Strings.OfflineFallbackUnix</listEntry>
+        </settingConfig>
+    </setting>
+</settings>
