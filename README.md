@@ -84,3 +84,7 @@ The phone must be connected, with Garmin Connect running, for any sync to happen
 - Layout positions are fixed for the 260 x 260 fenix 7 screen. Other watches need their own tuning.
 - The automatic sync cannot run more often than every five minutes.
 - A Connect IQ app cannot choose where the watch goes when it exits. Started from the activity list, the sync app returns to that list, not to the watch face.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
