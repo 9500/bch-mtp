@@ -17,4 +17,11 @@
             <listEntry value="1">@Strings.OfflineFallbackUnix</listEntry>
         </settingConfig>
     </setting>
+    <setting propertyKey="@Properties.Extras" title="@Strings.ExtrasTitle">
+        <settingConfig type="list">
+            <listEntry value="0">@Strings.ExtrasOff</listEntry>
+            <listEntry value="1">@Strings.ExtrasSyncLine</listEntry>
+            <listEntry value="2">@Strings.ExtrasUnderClock</listEntry>
+        </settingConfig>
+    </setting>
 </settings>

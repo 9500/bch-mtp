@@ -32,6 +32,44 @@ class BchMtpView extends WatchUi.WatchFace {
     private const RULER_HALF = 90;
     private const TICK_GAP = 4;
 
+    //! Where the battery level and the notification count go (the "Extras"
+    //! setting): nowhere; into the sync line, as symbols with numbers that
+    //! take the place of its text; or around the clock, as a bar under it
+    //! and a badge beside it.
+    private const EXTRAS_OFF = 0;
+    private const EXTRAS_SYNC_LINE = 1;
+    private const EXTRAS_UNDER_CLOCK = 2;
+
+    //! Battery percentages from which the battery turns amber, then orange.
+    private const BATTERY_LOW = 20;
+    private const BATTERY_CRITICAL = 10;
+
+    //! The extras are laid out on the ink of the text, not on its box, so
+    //! that gaps and centring are exact. In FONT_XTINY on the fenix 7 a
+    //! digit is 8 wide and 12 high, and with TEXT_JUSTIFY_VCENTER its ink
+    //! runs from 5 above the given height to 6 below it. The symbols are
+    //! 10 high, from 4 above to 5 below, which leaves one row of the digits
+    //! showing above and below them.
+    //!
+    //! Gaps on the sync line: between a symbol and its number, and between
+    //! two groups.
+    private const PAIR_GAP = 4;
+    private const GROUP_GAP = 12;
+    private const BATTERY_W = 19;
+    private const MAIL_W = 14;
+
+    //! The notification badge: a circle 18 across, which puts 3 rows above
+    //! and below a digit and 5 columns on each side of it. Longer numbers
+    //! stretch it to a pill with the same 5 columns at each end.
+    private const BADGE_SIZE = 18;
+    private const BADGE_PAD = 5;
+    //! Gap between the clock (or the date) and the badge beside it.
+    private const BADGE_GAP = 6;
+
+    //! Empty columns to the right of each digit, 0 to 9, in FONT_LARGE on
+    //! the fenix 7 (see clockInk).
+    private const LARGE_RIGHT = [2, 5, 1, 2, 1, 1, 1, 1, 2, 2] as Array<Number>;
+
     //! Seconds between two looks at the syncing (see checkSync).
     private const SYNC_CHECK_SECONDS = 20;
 
@@ -111,6 +149,7 @@ class BchMtpView extends WatchUi.WatchFace {
 
         drawText(dc, _cx, 38, Graphics.FONT_XTINY, dateString(), C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
         drawText(dc, _cx, 63, Graphics.FONT_LARGE, clockString(), C_FG, Graphics.TEXT_JUSTIFY_CENTER);
+        drawSmallClockExtras(dc);
 
         if (heightIsMain) {
             drawLabel(dc, 98, " BLOCK HEIGHT");
@@ -139,9 +178,14 @@ class BchMtpView extends WatchUi.WatchFace {
 
         dc.setColor(C_FAINT, Graphics.COLOR_TRANSPARENT);
         dc.drawLine(_cx - 70, 138, _cx + 70, 138);
+        // The clock is too wide here for a badge beside it, and the line
+        // under it is already there: the battery fills that line and the
+        // badge goes beside the date.
+        drawBigClockExtras(dc);
 
         if (state == null) {
             drawLabel(dc, 162, " WAITING FOR FIRST SYNC");
+            drawSyncLineExtrasAlone(dc, 210);
             return;
         }
         if (heightIsMain) {
@@ -159,6 +203,7 @@ class BchMtpView extends WatchUi.WatchFace {
     private function drawUnixFallback(dc as Dc, now as Number, state as ChainState, ageMin as Number) as Void {
         drawText(dc, _cx, 38, Graphics.FONT_XTINY, dateString(), C_DIM, Graphics.TEXT_JUSTIFY_CENTER);
         drawText(dc, _cx, 63, Graphics.FONT_LARGE, clockString(), C_FG, Graphics.TEXT_JUSTIFY_CENTER);
+        drawSmallClockExtras(dc);
 
         drawText(dc, _cx, 98, Graphics.FONT_XTINY, "UNIX TIME, NOT CHAIN TIME", C_WARN, Graphics.TEXT_JUSTIFY_CENTER);
         drawGrouped(dc, 130, Graphics.FONT_NUMBER_MILD, now.toString(), 4, C_FG);
@@ -254,26 +299,47 @@ class BchMtpView extends WatchUi.WatchFace {
     }
 
     //! Sync indicator: quiet when fine, amber when stale, orange when down.
+    //! With the extras in the sync line, the battery and the notifications
+    //! take the place of the text, and the icon alone tells the sync state.
     private function drawSyncStatus(dc as Dc, cy as Number, ageMin as Number, level as Number) as Void {
-        var label;
-        var color;
-        if (level == SYNC_OK) {
-            color = C_DIM;
-            label = (ageMin < 1) ? "SYNCED JUST NOW" : ("SYNCED " + ageMin + " MIN AGO");
-        } else if (level == SYNC_STALE) {
+        var color = C_DIM;
+        if (level == SYNC_STALE) {
             color = C_WARN;
-            label = "STALE " + ageString(ageMin);
-        } else {
+        } else if (level == SYNC_DOWN) {
             color = C_BAD;
-            label = "NO SYNC " + ageString(ageMin);
         }
 
+        if (setting("Extras") == EXTRAS_SYNC_LINE) {
+            // The dot is 9 across, the two warning icons 13.
+            var half = (level == SYNC_OK) ? 4 : 6;
+            var battery = batteryPercent();
+            var count = notificationCount();
+            var iconW = 2 * half + 1;
+            var left = _cx - (iconW + GROUP_GAP + numbersWidth(dc, battery, count)) / 2;
+            drawSyncIcon(dc, left + half, cy, level, color);
+            drawNumbers(dc, left + iconW + GROUP_GAP, cy, battery, count);
+            return;
+        }
+
+        var label;
+        if (level == SYNC_OK) {
+            label = (ageMin < 1) ? "SYNCED JUST NOW" : ("SYNCED " + ageMin + " MIN AGO");
+        } else if (level == SYNC_STALE) {
+            label = "STALE " + ageString(ageMin);
+        } else {
+            label = "NO SYNC " + ageString(ageMin);
+        }
         var font = Graphics.FONT_XTINY;
         var iconW = 11;
         var gap = 6;
         var x = _cx - (iconW + gap + dc.getTextWidthInPixels(label, font)) / 2;
-        var ix = x + iconW / 2;
+        drawSyncIcon(dc, x + iconW / 2, cy, level, color);
+        drawText(dc, x + iconW + gap, cy, font, label, color, Graphics.TEXT_JUSTIFY_LEFT);
+    }
 
+    //! A dot in the network's colour, an amber triangle or an orange
+    //! "no entry" sign, centred on (ix, cy).
+    private function drawSyncIcon(dc as Dc, ix as Number, cy as Number, level as Number, color as Number) as Void {
         if (level == SYNC_OK) {
             dc.setColor(_accent, Graphics.COLOR_TRANSPARENT);
             dc.fillCircle(ix, cy, 3);
@@ -287,7 +353,184 @@ class BchMtpView extends WatchUi.WatchFace {
             dc.drawLine(ix - 4, cy + 4, ix + 4, cy - 4);
             dc.setPenWidth(1);
         }
-        drawText(dc, x + iconW + gap, cy, font, label, color, Graphics.TEXT_JUSTIFY_LEFT);
+    }
+
+    //! The sync line's extras where there is no sync line yet, centred at
+    //! the height `cy` it would have.
+    private function drawSyncLineExtrasAlone(dc as Dc, cy as Number) as Void {
+        if (setting("Extras") != EXTRAS_SYNC_LINE) {
+            return;
+        }
+        var battery = batteryPercent();
+        var count = notificationCount();
+        drawNumbers(dc, _cx - numbersWidth(dc, battery, count) / 2, cy, battery, count);
+    }
+
+    //! Battery symbol and percentage, then an envelope and the number of
+    //! notifications, with the first ink at `x`. No envelope when there
+    //! are none.
+    private function drawNumbers(dc as Dc, x as Number, cy as Number, battery as Number, count as Number) as Void {
+        var font = Graphics.FONT_XTINY;
+        var percent = battery + "%";
+
+        // Battery: a 17 x 10 outline with its terminal on the right, and a
+        // filling, 13 wide when full, one pixel inside the outline.
+        dc.setColor(C_DIM, Graphics.COLOR_TRANSPARENT);
+        dc.drawRoundedRectangle(x, cy - 4, 17, 10, 2);
+        dc.fillRectangle(x + 17, cy - 1, 2, 4);
+        var filled = (battery * 13 + 50) / 100;
+        if (filled < 1) {
+            filled = 1;
+        }
+        dc.setColor(batteryColor(battery, C_FG), Graphics.COLOR_TRANSPARENT);
+        dc.fillRectangle(x + 2, cy - 2, filled, 6);
+        x += BATTERY_W + PAIR_GAP;
+        drawText(dc, x - inkStart(percent), cy, font, percent, batteryColor(battery, C_DIM), Graphics.TEXT_JUSTIFY_LEFT);
+        x += inkWidth(dc, percent);
+
+        if (count > 0) {
+            // Envelope: a 14 x 10 outline, its flap two diagonals that meet
+            // in the middle.
+            var label = countString(count);
+            x += GROUP_GAP;
+            dc.setColor(C_DIM, Graphics.COLOR_TRANSPARENT);
+            dc.drawRectangle(x, cy - 4, MAIL_W, 10);
+            dc.drawLine(x + 2, cy - 3, x + 6, cy + 1);
+            dc.drawLine(x + 11, cy - 3, x + 7, cy + 1);
+            x += MAIL_W + PAIR_GAP;
+            drawText(dc, x - inkStart(label), cy, font, label, C_FG, Graphics.TEXT_JUSTIFY_LEFT);
+        }
+    }
+
+    //! From the first ink drawNumbers draws to the last.
+    private function numbersWidth(dc as Dc, battery as Number, count as Number) as Number {
+        var width = BATTERY_W + PAIR_GAP + inkWidth(dc, battery + "%");
+        if (count > 0) {
+            width += GROUP_GAP + MAIL_W + PAIR_GAP + inkWidth(dc, countString(count));
+        }
+        return width;
+    }
+
+    //! The extras around the small clock: the battery as a bar exactly as
+    //! wide as the clock's digits, 5 rows under them, and the notification
+    //! badge beside the clock, raised like a superscript.
+    private function drawSmallClockExtras(dc as Dc) as Void {
+        if (setting("Extras") != EXTRAS_UNDER_CLOCK) {
+            return;
+        }
+        var ink = clockInk(dc, clockString());
+        drawBatteryBar(dc, ink[0], 82, ink[1] - ink[0] + 1);
+        drawBadge(dc, ink[1] + 1 + BADGE_GAP, 57);
+    }
+
+    //! The same where the clock is the large element. The clock is too
+    //! wide there for a badge beside it, and it already has a line under
+    //! it: the battery fills that line, and the badge goes beside the date.
+    private function drawBigClockExtras(dc as Dc) as Void {
+        if (setting("Extras") != EXTRAS_UNDER_CLOCK) {
+            return;
+        }
+        drawBatteryBar(dc, _cx - 70, 138, 141);
+        var date = dateString();
+        var dateW = dc.getTextWidthInPixels(date, Graphics.FONT_XTINY);
+        drawBadge(dc, _cx - dateW / 2 + dateW + BADGE_GAP, 42);
+    }
+
+    //! Battery as a bar in the style of the block ruler: a faint line `w`
+    //! long from `x`, at height `y`, thickened over the charged part.
+    private function drawBatteryBar(dc as Dc, x as Number, y as Number, w as Number) as Void {
+        var battery = batteryPercent();
+        dc.setColor(C_FAINT, Graphics.COLOR_TRANSPARENT);
+        dc.fillRectangle(x, y, w, 1);
+        var filled = (battery * w + 50) / 100;
+        if (filled < 2) {
+            filled = 2;     // an empty battery still shows where the bar starts
+        }
+        dc.setColor(batteryColor(battery, C_FG), Graphics.COLOR_TRANSPARENT);
+        dc.fillRectangle(x, y - 1, filled, 3);
+    }
+
+    //! The number of notifications, black on a white badge whose left edge
+    //! is at `x`, for text at height `cy`. Nothing when there are none.
+    private function drawBadge(dc as Dc, x as Number, cy as Number) as Void {
+        var count = notificationCount();
+        if (count <= 0) {
+            return;
+        }
+        var label = countString(count);
+        var ink = inkWidth(dc, label);
+        var w = ink + 2 * BADGE_PAD;
+        if (w < BADGE_SIZE) {
+            w = BADGE_SIZE;
+        }
+        // The digits' ink is rows cy - 5 to cy + 6: the badge takes three
+        // more on each side.
+        dc.setColor(C_FG, Graphics.COLOR_TRANSPARENT);
+        dc.fillRoundedRectangle(x, cy - 8, w, BADGE_SIZE, BADGE_SIZE / 2);
+        drawText(dc, x + (w - ink) / 2 - inkStart(label), cy, Graphics.FONT_XTINY, label, C_BG, Graphics.TEXT_JUSTIFY_LEFT);
+    }
+
+    //! First and last column of the ink of the small clock, which is drawn
+    //! centred in FONT_LARGE. Each digit there has one empty column on its
+    //! left (two for "1") and those of LARGE_RIGHT on its right.
+    private function clockInk(dc as Dc, clock as String) as Array<Number> {
+        var w = dc.getTextWidthInPixels(clock, Graphics.FONT_LARGE);
+        var x = _cx - w / 2;
+        var n = clock.length();
+        var first = (clock.substring(0, 1) as String).toNumber();
+        var last = (clock.substring(n - 1, n) as String).toNumber();
+        var left = (first == 1) ? 2 : 1;
+        var right = (last != null && last >= 0 && last <= 9) ? LARGE_RIGHT[last] : 1;
+        return [x + left, x + w - 1 - right];
+    }
+
+    //! Width of the ink of `text`, digits with "%" or "+", in FONT_XTINY.
+    private function inkWidth(dc as Dc, text as String) as Number {
+        return dc.getTextWidthInPixels(text, Graphics.FONT_XTINY) - inkStart(text) - inkEnd(text);
+    }
+
+    //! Empty columns before the ink of `text` in FONT_XTINY on the fenix 7.
+    //! Digits and "%" fill their width, except "1", which has one empty
+    //! column before it and two after; "+" has one after.
+    private function inkStart(text as String) as Number {
+        return (text.substring(0, 1) as String).equals("1") ? 1 : 0;
+    }
+
+    //! Empty columns after the ink of `text` (see inkStart).
+    private function inkEnd(text as String) as Number {
+        var n = text.length();
+        var last = text.substring(n - 1, n) as String;
+        if (last.equals("1")) {
+            return 2;
+        }
+        return last.equals("+") ? 1 : 0;
+    }
+
+    //! `normal` while the battery is fine, else the warning colours.
+    private function batteryColor(battery as Number, normal as Number) as Number {
+        if (battery <= BATTERY_CRITICAL) {
+            return C_BAD;
+        }
+        return (battery <= BATTERY_LOW) ? C_WARN : normal;
+    }
+
+    //! Battery charge, 0 to 100.
+    private function batteryPercent() as Number {
+        var percent = (System.getSystemStats().battery + 0.5).toNumber();
+        if (percent < 0) {
+            return 0;
+        }
+        return (percent > 100) ? 100 : percent;
+    }
+
+    //! Notifications waiting on the watch.
+    private function notificationCount() as Number {
+        var count = System.getDeviceSettings().notificationCount;
+        return (count == null || count < 0) ? 0 : count;
+    }
+
+    private function countString(count as Number) as String {
+        return (count > 99) ? "99+" : count.toString();
     }
 
     //! The network tag in its colour followed by a grey caption, centred as

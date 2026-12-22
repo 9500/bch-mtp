@@ -12,6 +12,7 @@ A Garmin watch face that shows the Bitcoin Cash chain tip: the median time past 
 - **MTP** as a 10-digit Unix timestamp, with the same moment as UTC clock time above it. A setting swaps it with the block height as the main value.
 - **Block ruler**: the last 11 blocks on a time ruler that ends at "now". The tall coloured tick in the middle is the median block, whose timestamp is the MTP, with the five earlier blocks on its left and the five later ones on its right.
 - **Sync status**: how long ago the watch last heard from the backend.
+- **Battery and notifications**, optionally: see the settings.
 
 When the data gets old, the face says so:
 
@@ -32,6 +33,16 @@ The settings are in the watch face's Customize menu on the watch.
 | Network | Mainnet, or Chipnet. On chipnet the tag reads "CHIPNET" and the accent colour is blue instead of green. |
 | Main value | Median time past, or block height |
 | When sync is down | Clock takes over, or Unix time |
+| Battery and notifications | Off, in the sync line, or under the clock |
+
+The last setting adds the battery level and the number of waiting notifications, in one of two places:
+
+| In the sync line | Under the clock |
+|---|---|
+| ![Battery percentage and notification count in the sync line](screenshots/9-extras-sync-line.png) | ![Battery bar under the clock and a notification badge beside it](screenshots/10-extras-under-clock.png) |
+| A battery symbol with the percentage and an envelope with the count take the place of the sync text. The icon at the start of the line still tells the sync state: a dot, an amber triangle when stale, an orange "no entry" sign when down. | The battery is a bar under the clock, as wide as the clock's digits, and the count sits in a white badge beside the clock. The sync line stays as it is. Where the clock is the large element, the bar fills the line under it and the badge moves beside the date. |
+
+In both, the battery turns amber at 20% and orange at 10%, and nothing is shown for notifications when there are none.
 
 The watch keeps the last known tip of each network separately. After a switch, the other network's tip shows as soon as the next sync brings it, or at once if the sync app has fetched it before.
 

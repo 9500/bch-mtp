@@ -5,4 +5,6 @@
     <property id="MainValue" type="number">0</property>
     <!-- 0 = clock takes over, 1 = Unix time -->
     <property id="OfflineFallback" type="number">0</property>
+    <!-- Battery and notifications: 0 = off, 1 = in the sync line, 2 = under the clock -->
+    <property id="Extras" type="number">0</property>
 </properties>

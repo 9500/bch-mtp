@@ -6,7 +6,8 @@ import Toybox.WatchUi;
 const SETTING_OPTIONS = {
     "Network" => ["Mainnet", "Chipnet"],
     "MainValue" => ["Median time past", "Block height"],
-    "OfflineFallback" => ["Clock takes over", "Unix time"]
+    "OfflineFallback" => ["Clock takes over", "Unix time"],
+    "Extras" => ["Off", "In the sync line", "Under the clock"]
 };
 
 function settingLabel(key as String) as String {
@@ -21,6 +22,7 @@ class SettingsMenu extends WatchUi.Menu2 {
         addItem(new WatchUi.MenuItem("Network", settingLabel("Network"), "Network", null));
         addItem(new WatchUi.MenuItem("Main value", settingLabel("MainValue"), "MainValue", null));
         addItem(new WatchUi.MenuItem("When sync is down", settingLabel("OfflineFallback"), "OfflineFallback", null));
+        addItem(new WatchUi.MenuItem("Battery, notifications", settingLabel("Extras"), "Extras", null));
     }
 }
 

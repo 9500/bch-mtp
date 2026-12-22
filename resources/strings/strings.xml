@@ -13,4 +13,9 @@
     <string id="OfflineFallbackClock">Clock takes over</string>
     <string id="OfflineFallbackUnix">Unix time</string>
 
+    <string id="ExtrasTitle">Battery and notifications</string>
+    <string id="ExtrasOff">Off</string>
+    <string id="ExtrasSyncLine">In the sync line (numbers)</string>
+    <string id="ExtrasUnderClock">Under the clock (bar and badge)</string>
+
 </strings>
